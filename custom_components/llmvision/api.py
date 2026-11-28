@@ -135,6 +135,7 @@ class TimelineEventCreateView(HomeAssistantView):
         title = data.get("title") or ""
         description = data.get("description") or ""
         key_frame = data.get("key_frame") or ""
+        video_path = data.get("video_path") or ""
         camera_name = data.get("camera_name") or data.get("camera_entity") or ""
         label = data.get("label") or ""
 
@@ -170,6 +171,7 @@ class TimelineEventCreateView(HomeAssistantView):
                 key_frame=key_frame,
                 camera_name=camera_name,
                 label=label.lower(),
+                video_path=video_path,
             )
         except Exception as e:
             _LOGGER.error(f"Error creating timeline event: {e}")
@@ -266,6 +268,7 @@ class TimelineEventView(HomeAssistantView):
             "title": data.get("title", existing.get("title", "")),
             "description": data.get("description", existing.get("description", "")),
             "key_frame": data.get("key_frame", existing.get("key_frame", "")),
+            "video_path": data.get("video_path", existing.get("video_path", "")),
             "camera_name": data.get(
                 "camera_name",
                 data.get("camera_entity", existing.get("camera_name", "")),
@@ -291,6 +294,7 @@ class TimelineEventView(HomeAssistantView):
                 key_frame=fields["key_frame"],
                 camera_name=fields["camera_name"],
                 label=fields["label"].lower(),
+                video_path=fields["video_path"],
             )
         except Exception as e:
             _LOGGER.error(f"Error updating event {event_id}: {e}")

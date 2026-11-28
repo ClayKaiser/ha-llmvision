@@ -36,6 +36,7 @@ class MediaProcessor:
         self.filenames = []
         self.snapshots_path = f"/media/{DOMAIN}/snapshots/"
         self.key_frame = ""
+        self.key_frame_filename = ""
 
     async def _encode_image(self, img):
         """Encode image as base64"""
@@ -81,7 +82,17 @@ class MediaProcessor:
             partial(os.makedirs, f"/media/{DOMAIN}/snapshots", exist_ok=True),
         )
         if self.key_frame == "":
-            filename = f"/media/{DOMAIN}/snapshots/{uid}-{frame_name}.jpg"
+            if self.key_frame_filename:
+                if (
+                    os.path.basename(self.key_frame_filename) != self.key_frame_filename
+                    or not self.key_frame_filename.lower().endswith(".jpg")
+                ):
+                    raise ServiceValidationError(
+                        "Key frame filename must be a .jpg filename."
+                    )
+                filename = os.path.join(self.snapshots_path, self.key_frame_filename)
+            else:
+                filename = f"/media/{DOMAIN}/snapshots/{uid}-{frame_name}.jpg"
             self.key_frame = filename
             if image_data is None and frame_path is not None:
                 # open image in hass.loop

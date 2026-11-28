@@ -450,7 +450,7 @@ class ServiceCallData:
         self.provider = str(data_call.data.get(PROVIDER))
         # If not set, the conf_default_model will be set in providers.py
         self.model = data_call.data.get(MODEL)
-        self.message = str(data_call.data.get(MESSAGE, "")[0:2000])
+        self.message = str(data_call.data.get(MESSAGE, ""))
         self.store_in_timeline = data_call.data.get(STORE_IN_TIMELINE, False)
         self.use_memory = data_call.data.get(USE_MEMORY, False)
         self.image_paths = (
@@ -459,6 +459,8 @@ class ServiceCallData:
             else None
         )
         self.image_entities = data_call.data.get(IMAGE_ENTITY)
+        self.video_path: str = data_call.data.get("video_path", "")
+        self.key_frame_filename: str = data_call.data.get("key_frame_filename", "")
         self.video_paths = (
             data_call.data.get(VIDEO_FILE, "").split("\n")
             if data_call.data.get(VIDEO_FILE)
@@ -604,6 +606,7 @@ async def _create_event(
             key_frame=key_frame,
             camera_name=camera_name,
             label="",
+            video_path=call.video_path,
         )
         async_dispatcher_send(hass, SIGNAL_TIMELINE_UPDATED)
 
@@ -767,6 +770,7 @@ def setup(hass, config):
             temperature=call.temperature,
         )
         processor = MediaProcessor(hass, request)
+        processor.key_frame_filename = call.key_frame_filename
 
         request = await processor.add_streams(
             image_entities=call.image_entities,

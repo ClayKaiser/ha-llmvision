@@ -14,7 +14,7 @@ import logging
 
 _LOGGER = logging.getLogger(__name__)
 
-DB_VERSION = 4
+DB_VERSION = 5
 
 
 async def _get_category_and_label(
@@ -178,6 +178,7 @@ class Event:
         camera_name: str,
         category: str,
         label: str,
+        video_path: str = "",
     ):
         self.uid = uid
         self.title = title
@@ -188,9 +189,10 @@ class Event:
         self.camera_name = camera_name
         self.category = category
         self.label = label
+        self.video_path = video_path
 
     def __repr__(self):
-        return f"Event(uid={self.uid}, title={self.title}, start={self.start}, end={self.end}, description={self.description}, key_frame={self.key_frame}, camera_name={self.camera_name}, category={self.category}, label={self.label})"
+        return f"Event(uid={self.uid}, title={self.title}, start={self.start}, end={self.end}, description={self.description}, key_frame={self.key_frame}, video_path={self.video_path}, camera_name={self.camera_name}, category={self.category}, label={self.label})"
 
     def __str__(self):
         return self.__repr__()
@@ -218,10 +220,13 @@ class Timeline:
         os.makedirs(os.path.dirname(self._db_path), exist_ok=True)
         os.makedirs(self._media_path, exist_ok=True)
 
-        self.hass.async_create_task(self._initialize_db())
-        self.hass.async_create_task(self._migrate())
-        self.hass.async_create_task(self.load_events())
-        self.hass.async_create_task(self._cleanup())
+        self.hass.async_create_task(self._async_initialize())
+
+    async def _async_initialize(self) -> None:
+        """Initialize and migrate the database before loading timeline events."""
+        await self._initialize_db()
+        await self._migrate()
+        await self.load_events()
 
     async def _get_db_version(self) -> int:
         """Return PRAGMA user_version (0 if unset)."""
@@ -254,6 +259,7 @@ class Timeline:
             "end",
             "description",
             "key_frame",
+            "video_path",
             "camera_name",
             "category",
             "label",
@@ -281,7 +287,8 @@ class Timeline:
                         key_frame TEXT,
                         camera_name TEXT,
                         category TEXT,
-                        label TEXT
+                        label TEXT,
+                        video_path TEXT
                     )
                 """)
                 await db.execute("""
@@ -290,6 +297,10 @@ class Timeline:
                 await db.execute("""
                     CREATE INDEX IF NOT EXISTS idx_end ON events (end)
                 """)
+                async with db.execute("PRAGMA table_info(events)") as cursor:
+                    columns = [row[1] for row in await cursor.fetchall()]
+                if "video_path" not in columns:
+                    await db.execute("ALTER TABLE events ADD COLUMN video_path TEXT")
                 await db.commit()
         except aiosqlite.Error as e:
             _LOGGER.error(f"Error initializing database: {e}")
@@ -461,7 +472,8 @@ class Timeline:
                                     key_frame TEXT,
                                     camera_name TEXT,
                                     category TEXT,
-                                    label TEXT
+                                    label TEXT,
+                                    video_path TEXT
                                 )
                             """)
                             await db.execute("""
@@ -497,6 +509,13 @@ class Timeline:
                             await db.commit()
             except aiosqlite.Error as e:
                 _LOGGER.error(f"Error migrating events.db to v4.3: {e}")
+
+            async with aiosqlite.connect(self._db_path) as db:
+                async with db.execute("PRAGMA table_info(events)") as cursor:
+                    columns = [row[1] for row in await cursor.fetchall()]
+                if "video_path" not in columns:
+                    await db.execute("ALTER TABLE events ADD COLUMN video_path TEXT")
+                    await db.commit()
 
             # Mark migration complete by setting user_version
             await self._set_db_version(DB_VERSION)
@@ -583,13 +602,14 @@ class Timeline:
         """Returns the category for a given label using the language regex template."""
         return (await _get_category_and_label(self.hass, self._config_entry, label))[0]
 
-    async def get_linked_images(self):
-        """Returns the filenames of key_frames associated with events"""
+    async def get_linked_media(self):
+        """Return image and video filenames associated with timeline events."""
         await self.load_events()
         return [
-            os.path.basename(e.key_frame)
-            for e in self.events
-            if getattr(e, "key_frame", None)
+            os.path.basename(media_path)
+            for event in self.events
+            for media_path in (event.key_frame, event.video_path)
+            if media_path
         ]
 
     async def load_events(self):
@@ -601,12 +621,12 @@ class Timeline:
                 async with db.execute("""
                     SELECT
                         uid, title, start, end, description,
-                        category, key_frame, camera_name, label
+                        category, key_frame, camera_name, label, video_path
                     FROM events
                     """) as cursor:
                     rows = await cursor.fetchall()
                     for row in rows:
-                        # row: uid, summary, start, end, description, category, key_frame, camera_name, label
+                        # row: uid, summary, start, end, description, category, key_frame, camera_name, label, video_path
                         try:
                             row_start = (
                                 dt_util.parse_datetime(row[2]) if row[2] else None
@@ -631,6 +651,7 @@ class Timeline:
                             key_frame=row[6],
                             camera_name=row[7],
                             label=row[8],
+                            video_path=row[9] or "",
                         )
                         self.events.append(event)
         except aiosqlite.Error as e:
@@ -656,6 +677,7 @@ class Timeline:
                     "camera_name": event.camera_name,
                     "category": event.category,
                     "label": event.label,
+                    "video_path": event.video_path,
                 }
                 return event_dict
         return None
@@ -700,7 +722,7 @@ class Timeline:
             async with db.execute("""
                 SELECT
                     uid, title, start, end, description,
-                    category, key_frame, camera_name, label
+                    category, key_frame, camera_name, label, video_path
                 FROM events
                 """) as cursor:
                 rows = await cursor.fetchall()
@@ -758,6 +780,7 @@ class Timeline:
                             "camera_name": row[7],
                             "category": row[5],
                             "label": row[8],
+                            "video_path": row[9] or "",
                         }
                     )
 
@@ -785,6 +808,7 @@ class Timeline:
         key_frame: str,
         camera_name: str,
         label: str = "",
+        video_path: str = "",
     ) -> None:
         """Adds a new event to calendar"""
         category = ""
@@ -839,6 +863,7 @@ class Timeline:
                     camera_name=camera_name,
                     category=category,
                     label=label,
+                    video_path=video_path,
                 )
                 _LOGGER.info(f"Creating event: {event}")
                 await self._insert_event(event)
@@ -854,8 +879,8 @@ class Timeline:
                 _LOGGER.info(f"Inserting event into database: {event}")
                 await db.execute(
                     """
-                    INSERT INTO events (uid, title, start, end, description, key_frame, camera_name, category, label)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO events (uid, title, start, end, description, key_frame, camera_name, category, label, video_path)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         event.uid,
@@ -869,6 +894,7 @@ class Timeline:
                         event.camera_name,
                         event.category,
                         event.label,
+                        event.video_path,
                     ),
                 )
                 await db.commit()
@@ -886,6 +912,7 @@ class Timeline:
         key_frame: str,
         camera_name: str,
         label: str,
+        video_path: str = "",
     ) -> None:
         """Updates an existing event in the calendar."""
         await self.load_events()
@@ -905,7 +932,7 @@ class Timeline:
                 await db.execute(
                     """
                     UPDATE events
-                    SET title = ?, start = ?, end = ?, description = ?, key_frame = ?, camera_name = ?, category = ?, label = ?
+                    SET title = ?, start = ?, end = ?, description = ?, key_frame = ?, camera_name = ?, category = ?, label = ?, video_path = ?
                     WHERE uid = ?
                 """,
                     (
@@ -917,6 +944,7 @@ class Timeline:
                         camera_name,
                         await self._get_category_from_label(label),
                         label,
+                        video_path,
                         uid,
                     ),
                 )
@@ -943,32 +971,36 @@ class Timeline:
                 return False
             return True
 
-        async def _delete_image(uid: str) -> bool:
-            """Deletes the image associated with the event"""
+        async def _delete_media(uid: str) -> bool:
+            """Delete event media stored inside the LLM Vision snapshots directory."""
             try:
                 async with aiosqlite.connect(self._db_path) as db:
                     async with db.execute(
-                        "SELECT key_frame FROM events WHERE uid = ?", (uid,)
+                        "SELECT key_frame, video_path FROM events WHERE uid = ?", (uid,)
                     ) as cursor:
-                        key_frame = await cursor.fetchone()
-                        if key_frame:
-                            key_frame = key_frame[0]
-                            if os.path.exists(key_frame) and f"/{DOMAIN}/" in key_frame:
-                                os.remove(key_frame)
-                                _LOGGER.info(f"Deleted image: {key_frame}")
-            except aiosqlite.Error as e:
-                _LOGGER.error(f"Error deleting image: {e}")
+                        media_paths = await cursor.fetchone()
+                        if media_paths:
+                            media_root = os.path.realpath(self._media_path)
+                            for media_path in media_paths:
+                                if not media_path or not os.path.exists(media_path):
+                                    continue
+                                resolved_path = os.path.realpath(media_path)
+                                if os.path.commonpath((media_root, resolved_path)) == media_root:
+                                    os.remove(resolved_path)
+                                    _LOGGER.info("Deleted event media: %s", resolved_path)
+            except (aiosqlite.Error, OSError, ValueError) as e:
+                _LOGGER.error("Error deleting event media: %s", e)
                 return False
             return True
 
-        success_image = await _delete_image(uid)
+        success_media = await _delete_media(uid)
         success_event = await _delete_event_from_db(uid)
-        return success_image and success_event
+        return success_media and success_event
 
     async def _cleanup(self):
-        """Deletes images not associated with any events.
+        """Deletes media not associated with any events.
         Protects:
-          - Images linked to events.
+          - Media linked to events.
           - Pending key_frames (event insert in progress).
           - Very new files (grace period).
         """
@@ -979,9 +1011,9 @@ class Timeline:
         GRACE_SECONDS = 30
 
         async with self._cleanup_lock:
-            linked_frames = {
+            linked_media = {
                 (os.path.basename(n) or "").lower()
-                for n in await self.get_linked_images()
+                for n in await self.get_linked_media()
             }
 
             # List files in snapshots dir (in executor, non-blocking)
@@ -1006,7 +1038,7 @@ class Timeline:
                 base = (file or "").lower()
 
                 # Protect if linked to an event or pending
-                if base in linked_frames or base in self._pending_key_frames:
+                if base in linked_media or base in self._pending_key_frames:
                     continue
 
                 # Protect new files (grace window)

@@ -1,14 +1,13 @@
-# Snooze blueprint or notifications
 blueprint:
   name: AI Event Summary (v1.6.0)
   author: valentinfrlch
   homeassistant:
     min_version: 2024.10.0
-  description: 'AI-powered summaries for security camera events. Sends a notification
+  description: AI-powered summaries for security camera events. Sends a notification
     with a preview to your phone that is updated dynamically when the AI summary is
-    available.'
+    available.
   domain: automation
-  source_url: https://github.com/valentinfrlch/ha-llmvision/blob/main/blueprints/event_summary_beta.yaml
+  source_url: https://github.com/valentinfrlch/ha-llmvision/blob/main/blueprints/event_summary.yaml
   input:
     run_conditions:
       name: Run Conditions
@@ -23,7 +22,8 @@ blueprint:
       default:
         minutes: 10
       selector:
-        duration: {}
+        duration:
+          enable_second: true
     camera_sensor_section:
       name: Camera & Sensor Settings
       description: Settings for the camera and sensor entities.
@@ -74,6 +74,16 @@ blueprint:
           name: Max Frames
           description: How many frames to analyze. Picks frames with the most movement.
           default: 3
+          selector:
+            number:
+              min: 1.0
+              max: 60.0
+              step: 1.0
+              mode: slider
+        record_duration:
+          name: Video duration
+          description: Duration of the saved video clip, in seconds.
+          default: 30
           selector:
             number:
               min: 1.0
@@ -139,14 +149,16 @@ blueprint:
               mode: slider
         max_tokens:
           name: Maximum Tokens
-          description: >
-            Maximum number of tokens to generate. Use this to control the length of the summaries.
+          description: 'Maximum number of tokens to generate. Use this to control
+            the length of the summaries.
+
+            '
           default: 4000
           selector:
             number:
-              min: 1
-              max: 10000
-              step: 1
+              min: 1.0
+              max: 10000.0
+              step: 1.0
               mode: slider
     notification_section:
       name: Notification Settings
@@ -238,26 +250,6 @@ blueprint:
               multiple: false
               sort: false
               custom_value: false
-        file_path:
-          name: File Path - To send snapshot in Dynamic Mode with Snapshot Preview
-            Mode
-          description: "The file path to store the most current snapshot for the FIRST
-            camera if using multiple camera entities. You can specifiy a custom location
-            as well.\n\nDefaults to `Media Folder - Secured` that references **/media/snapshots/<CAMERA_NAME>/last_motion.jpg**
-            \n\n Try the `Public Folder - Unsecured` option that references **/config/www/snapshots/{{
-            camera_file_path }}/last_motion.jpg** if you are having issues ***Note
-            that this is unsecured and exposes the images to the web.***"
-          default: /media/llmvision/snapshots_blueprint/{{ camera_file_path }}/last_motion.jpg
-          selector:
-            select:
-              options:
-              - label: Media Folder - Secured
-                value: /media/llmvision/snapshots_blueprint/{{ camera_file_path }}/last_motion.jpg
-              - label: Public Folder - Unsecured
-                value: /config/www/snapshots/{{ camera_file_path }}/last_motion.jpg
-              custom_value: true
-              multiple: false
-              sort: false
         tap_navigate:
           name: Tap Navigate
           description: Home Assistant dashboard to navigate to when notification is
@@ -356,17 +348,18 @@ blueprint:
         notification_channel:
           name: Custom Notification Channel or Alarm Mode - Android Only
           description: Create a new channel for notifications to allow custom notification
-            sounds, vibration patterns, and override Do Not Disturb mode. Camera Name uses first Camera Entity if using multiple cameras. Configured
-            directly on the Android device -> Home Assistant App Setting -> Notifications.
-            Use `Alarm` to use the device's loud alarm notification sound. You can also type in your own channel name.
-            [Learn More](https://companion.home-assistant.io/docs/notifications/notification-commands/#volume-level)
+            sounds, vibration patterns, and override Do Not Disturb mode. Camera Name
+            uses first Camera Entity if using multiple cameras. Configured directly
+            on the Android device -> Home Assistant App Setting -> Notifications.
+            Use `Alarm` to use the device's loud alarm notification sound. You can
+            also type in your own channel name. [Learn More](https://companion.home-assistant.io/docs/notifications/notification-commands/#volume-level)
             (default = 'LLM Vision Snapshot').
-          default: 'LLM Vision Snapshot'
+          default: LLM Vision Snapshot
           selector:
             select:
               options:
               - label: LLM Vision Snapshot
-                value: 'LLM Vision Snapshot'
+                value: LLM Vision Snapshot
               - label: Camera Name
                 value: '{{ camera }} Snapshot'
               - label: Alarm
@@ -451,21 +444,28 @@ blueprint:
       input:
         important:
           name: Important (Experimental)
-          description: >
-            'Use AI to classify events as Critical, Normal or Low. Notifications
+          description: '''Use AI to classify events as Critical, Normal or Low. Notifications
             are sent only for events classified as Normal or higher. Critical events
-            override ''Do Not Disturb'' settings. Use with caution: AI can make mistakes.'
+            override ''''Do Not Disturb'''' settings. Use with caution: AI can make
+            mistakes.''
+
+            '
           default: false
           selector:
-            boolean:
+            boolean: {}
         importance_prompt:
           name: Importance Prompt (Experimental)
-          description: Customize the prompt used to classify events as Critical, Normal or Low importance.
-          default: "Classify the security event based on this image. Choose from the following options: 'passive' for unimportant events, 'time-sensitive' for notable but non-critical events such as a person at the front door, and 'critical' only for potential burglaries or highly suspicious activity. Respond with one of these options exactly, without additional explanation."
+          description: Customize the prompt used to classify events as Critical, Normal
+            or Low importance.
+          default: 'Classify the security event based on this image. Choose from the
+            following options: ''passive'' for unimportant events, ''time-sensitive''
+            for notable but non-critical events such as a person at the front door,
+            and ''critical'' only for potential burglaries or highly suspicious activity.
+            Respond with one of these options exactly, without additional explanation.'
           selector:
             text:
               multiline: true
-        # Add Customized Actions
+              multiple: false
         additional_actions:
           name: Additional Actions (Experimental)
           description: Additional actions to run after the AI analysis and notification.
@@ -476,6 +476,7 @@ blueprint:
             action: {}
 variables:
   important: !input important
+  record_duration: !input record_duration
   store_in_timeline: !input store_in_timeline
   cooldown: !input cooldown
   preview_mode: !input preview_mode
@@ -506,24 +507,27 @@ variables:
   camera_entity: "{% if motion_sensors_list and trigger is defined and trigger.entity_id
     is defined and not trigger.entity_id.startswith(\"camera\") %}\n  {% set sensor_index
     = motion_sensors_list.index(trigger.entity_id) if trigger.entity_id in motion_sensors_list
-    else 0 %}\n  {{ camera_entities_list[sensor_index] if sensor_index < camera_entities_list|length
+    else 0 %}\n  {% set camera_index = (sensor_index * camera_entities_list|length // motion_sensors_list|length)
+    if motion_sensors_list|length > 0 else 0 %}\n  {{ camera_entities_list[camera_index] if camera_index < camera_entities_list|length
     else camera_entities_list[0] }}\n{% elif trigger is defined and trigger.entity_id
     is defined %}\n  {{ trigger.entity_id }}\n{% else %}\n  {{ camera_entities_list[0]
     if camera_entities_list else '' }}\n{% endif %}\n"
-  tag: "{{ camera_entity + int(as_timestamp(now()))|string }}"
+  tag: '{{ camera_entity + int(as_timestamp(now()))|string }}'
   label: Motion detected
-  camera_message: >
-    {{ camera_entity.replace("camera.", "").replace("_", " ")|capitalize }}
-  camera: >
-    {{ camera_entities_list[0].replace("camera.", "").replace("_", " ") | title }}
+  camera_message: '{{ camera_entity.replace("camera.", "").replace("_", " ")|capitalize
+    }}
+
+    '
+  camera: '{{ camera_entities_list[0].replace("camera.", "").replace("_", " ") | title
+    }}
+
+    '
   importance_prompt: !input importance_prompt
-  camera_entity_snapshot: >
-    {{ camera_entities_list[0] }}
-  camera_file_path: >
-    {{ camera_entity_snapshot.replace("camera.", "")}}
-  file_path: !input file_path
-  snapshot_access_file_path: '{{ file_path | replace(''/config/www'', ''/local'')
-    | replace(''/media'', ''/media/local'') }}'
+  event_media_name: "{{ 'camera_alert_' ~ camera_entity.replace('camera.', '') ~ '_' ~ now().strftime('%Y%m%d_%H%M%S_%f') }}"
+  event_image_name: "{{ event_media_name ~ '.jpg' }}"
+  event_jpg_path: "{{ '/media/llmvision/snapshots/' ~ event_image_name }}"
+  recording_path: "{{ '/media/llmvision/snapshots/' ~ event_media_name ~ '.mp4' }}"
+  snapshot_access_file_path: "{{ event_jpg_path | replace('/media', '/media/local') }}"
   notification_time: !input notification_time
 max_exceeded: silent
 mode: single
@@ -540,6 +544,21 @@ condition:
 - condition: and
   conditions: !input run_conditions
 action:
+- variables:
+    video_path: ''
+- if:
+  - condition: !input condition_notify
+  then:
+  - variables:
+      video_path: '{{ recording_path }}'
+  - action: script.turn_on
+    target:
+      entity_id: script.camera_alert_record_video
+    data:
+      variables:
+        camera_entity: '{{ camera_entity }}'
+        clip_path: '{{ recording_path }}'
+        duration: '{{ record_duration | int }}'
 - choose:
   - conditions:
     - condition: template
@@ -562,6 +581,12 @@ action:
         }}'
     sequence:
     - stop: Event is not important
+- alias: Save trigger snapshot for this event
+  action: camera.snapshot
+  target:
+    entity_id: '{{ camera_entity }}'
+  data:
+    filename: '{{ event_jpg_path }}'
 - if:
   - condition: template
     value_template: !input notify
@@ -584,10 +609,6 @@ action:
               - condition: template
                 value_template: '{{ preview_mode==''Snapshot'' }}'
               sequence:
-              - service: camera.snapshot
-                entity_id: !input camera_entities
-                data:
-                  filename: !input file_path
               - alias: Send instant notification snapshot to notify devices
                 repeat:
                   for_each: '{{device_name_map}}'
@@ -656,7 +677,9 @@ action:
     message: !input message
     use_memory: !input use_memory
     store_in_timeline: !input store_in_timeline
-    expose_images: '{{preview_mode == ''Snapshot'' or store_in_timeline}}'
+    video_path: '{{ video_path }}'
+    key_frame_filename: '{{ event_image_name }}'
+    expose_images: true
     generate_title: !input store_in_timeline
     include_filename: false
     max_frames: !input max_frames

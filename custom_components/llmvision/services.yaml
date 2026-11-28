@@ -317,6 +317,20 @@ stream_analyzer:
       default: false
       selector:
         boolean:
+    video_path:
+      name: Video Path
+      required: false
+      description: Local MP4 path to associate with the timeline event.
+      selector:
+        text:
+          multiline: false
+    key_frame_filename:
+      name: Key Frame Filename
+      required: false
+      description: Optional JPG filename to overwrite with the selected frame.
+      selector:
+        text:
+          multiline: false
     use_memory:
       name: Use Memory
       required: false
